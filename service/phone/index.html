@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Set up HA Home on your TV</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0f17; color: #eef2f8; }
+  main { max-width: 460px; margin: 0 auto; padding: 28px 20px 48px; }
+  h1 { font-size: 24px; margin: 4px 0 6px; }
+  p { color: #a9b4c8; line-height: 1.45; margin: 0 0 14px; }
+  .card { background: #161e2c; border: 1px solid #253046; border-radius: 16px; padding: 18px; margin-top: 18px; }
+  label { display: block; font-size: 14px; color: #a9b4c8; margin: 14px 0 6px; }
+  input { width: 100%; font-size: 17px; padding: 13px 14px; border-radius: 10px; border: 1px solid #33405a; background: #0f1520; color: #fff; }
+  input:focus { outline: 2px solid #46b4ff; border-color: transparent; }
+  .tabs { display: flex; background: #0f1520; border-radius: 12px; padding: 4px; margin-top: 4px; }
+  .tabs button { flex: 1; border: 0; background: transparent; color: #a9b4c8; font-size: 15px; padding: 10px; border-radius: 9px; }
+  .tabs button.on { background: #253046; color: #fff; }
+  .go { width: 100%; margin-top: 18px; font-size: 17px; font-weight: 600; padding: 14px; border: 0; border-radius: 12px; background: #46b4ff; color: #04111d; }
+  .go:disabled { opacity: .5; }
+  .msg { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 15px; display: none; }
+  .msg.show { display: block; }
+  .msg.err { background: #3a1820; color: #ffb3b6; }
+  .msg.ok { background: #12301f; color: #9ff0c2; }
+  .msg.info { background: #142338; color: #b8dcff; }
+  .hint { font-size: 13px; color: #7f8ba3; margin-top: 8px; }
+  .hidden { display: none; }
+  .done { text-align: center; padding: 30px 10px; }
+  .done .big { font-size: 54px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set up HA Home</h1>
+  <p>This sends your Home Assistant details to the TV. Nothing goes anywhere else.</p>
+
+  <div class="card" id="form-card">
+    <label for="url">Home Assistant address</label>
+    <input id="url" type="url" inputmode="url" autocomplete="url" placeholder="http://192.168.0.10:8123" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="hint">Use the address the TV can reach, usually your local one with :8123.</div>
+
+    <label>How do you want to sign in?</label>
+    <div class="tabs">
+      <button type="button" id="tab-login" class="on">Username &amp; password</button>
+      <button type="button" id="tab-token">Access token</button>
+    </div>
+
+    <div id="pane-login">
+      <label for="user">Username</label>
+      <input id="user" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="current-password">
+      <div class="hint">The TV signs in once and keeps its own long-lived token. Your password isn't stored.</div>
+    </div>
+
+    <div id="pane-mfa" class="hidden">
+      <label for="code">2-factor code</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+    </div>
+
+    <div id="pane-token" class="hidden">
+      <label for="token">Long-lived access token</label>
+      <input id="token" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste it here">
+      <div class="hint">In Home Assistant: your profile → Security → Long-lived access tokens → Create token.</div>
+    </div>
+
+    <button class="go" id="go" type="button">Send to TV</button>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card done hidden" id="done-card">
+    <div class="big">✓</div>
+    <h1>The TV is connected</h1>
+    <p id="done-text">You can put your phone away.</p>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var key = (/[?&]k=([^&]+)/.exec(location.search) || [])[1] || '';
+  var mode = 'login';
+  var flowId = null;
+  var busy = false;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function show(text, kind) {
+    var m = $('msg');
+    m.textContent = text;
+    m.className = 'msg show ' + (kind || 'info');
+  }
+
+  function hide(el, yes) { el.classList[yes ? 'add' : 'remove']('hidden'); }
+
+  function api(method, path, body, cb) {
+    var x = new XMLHttpRequest();
+    x.open(method, path, true);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.timeout = 40000;
+    x.onload = function () {
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) { j = null; }
+      cb(j || { ok: false, error: 'The TV sent something unexpected' });
+    };
+    x.onerror = function () { cb({ ok: false, error: 'Lost touch with the TV. Is the app still open?' }); };
+    x.ontimeout = function () { cb({ ok: false, error: 'The TV took too long to answer' }); };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+
+  function setMode(m) {
+    mode = m;
+    flowId = null;
+    $('tab-login').className = m === 'login' ? 'on' : '';
+    $('tab-token').className = m === 'token' ? 'on' : '';
+    hide($('pane-login'), m !== 'login');
+    hide($('pane-token'), m !== 'token');
+    hide($('pane-mfa'), true);
+    $('msg').className = 'msg';
+  }
+
+  function setBusy(b) {
+    busy = b;
+    $('go').disabled = b;
+  }
+
+  function poll(started) {
+    api('GET', '/api/status?k=' + encodeURIComponent(key), null, function (r) {
+      var st = r.status || {};
+      if (st.state === 'connected') {
+        hide($('form-card'), true);
+        hide($('done-card'), false);
+        $('done-text').textContent = (st.name ? 'Signed in as ' + st.name + '. ' : '') + 'You can put your phone away.';
+        return;
+      }
+      if (st.state === 'failed') {
+        setBusy(false);
+        show(st.message || 'The TV couldn\'t connect with those details', 'err');
+        return;
+      }
+      if (!r.ok) { setBusy(false); show(r.error, 'err'); return; }
+      if (Date.now() - started > 45000) {
+        setBusy(false);
+        show('The TV hasn\'t confirmed yet. Check the TV screen.', 'err');
+        return;
+      }
+      setTimeout(function () { poll(started); }, 1000);
+    });
+  }
+
+  function send() {
+    if (busy) return;
+    var body = { k: key, haUrl: $('url').value.trim() };
+    if (!body.haUrl) { show('Enter your Home Assistant address', 'err'); return; }
+    if (mode === 'token') {
+      body.token = $('token').value.trim();
+      if (!body.token) { show('Paste a long-lived access token', 'err'); return; }
+    } else if (flowId) {
+      body.flowId = flowId;
+      body.code = $('code').value.trim();
+      if (!body.code) { show('Enter the code from your authenticator app', 'err'); return; }
+    } else {
+      body.username = $('user').value.trim();
+      body.password = $('pass').value;
+      if (!body.username || !body.password) { show('Enter your username and password', 'err'); return; }
+    }
+    setBusy(true);
+    show(mode === 'token' ? 'Sending to the TV…' : 'Signing in…', 'info');
+    api('POST', '/api/setup', body, function (r) {
+      if (r.mfa) {
+        flowId = r.flowId;
+        setBusy(false);
+        hide($('pane-login'), true);
+        hide($('pane-mfa'), false);
+        $('code').value = '';
+        $('code').focus();
+        show(r.error || 'Enter the 2-factor code from your authenticator app.', r.error ? 'err' : 'info');
+        return;
+      }
+      if (!r.ok) { setBusy(false); show(r.error || 'That didn\'t work', 'err'); return; }
+      $('pass').value = '';
+      show('Sent. Checking on the TV…', 'info');
+      poll(Date.now());
+    });
+  }
+
+  $('tab-login').onclick = function () { setMode('login'); };
+  $('tab-token').onclick = function () { setMode('token'); };
+  $('go').onclick = send;
+  ['url', 'user', 'pass', 'code', 'token'].forEach(function (id) {
+    $(id).addEventListener('keydown', function (e) { if (e.keyCode === 13) send(); });
+  });
+
+  if (!key) {
+    show('Open this page by scanning the QR code on the TV.', 'err');
+    setBusy(true);
+    return;
+  }
+  api('GET', '/api/info?k=' + encodeURIComponent(key), null, function (r) {
+    if (!r.ok) { show(r.error, 'err'); setBusy(true); return; }
+    if (r.haUrl && !$('url').value) $('url').value = r.haUrl;
+  });
+})();
+</script>
+</body>
+</html>

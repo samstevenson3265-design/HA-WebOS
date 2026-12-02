@@ -1,0 +1,10 @@
+{
+  "id": "com.sam.hawebos.service",
+  "description": "HA Home setup helper",
+  "services": [
+    {
+      "name": "com.sam.hawebos.service",
+      "description": "HA Home setup helper"
+    }
+  ]
+}
