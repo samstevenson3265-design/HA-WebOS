@@ -11,11 +11,12 @@ It talks to Home Assistant directly over the local network (WebSocket API), so t
 | Page | What's there |
 | --- | --- |
 | Home | Greeting and a live summary, your **pinned** devices, everything **on now**, and your rooms |
+| *Your dashboard* (e.g. "Our Home") | Your own Home Assistant dashboard, laid out the way you set it up (see below) |
 | Rooms | Rooms grouped by floor, with temperature and lights on; open one to see all its devices |
 | Lights, Climate, Media, Cameras, Switches, Security, Scenes, Sensors | Everything of that kind, grouped by room |
 | Everything | Every entity, grouped by type |
 | Search | Find any device by name or room |
-| Settings | Connection, hidden entities, start page, clock, camera mode, screen saver |
+| Settings | Connection, which dashboard, hidden entities, start page, clock, camera mode, screen saver |
 
 - **OK** turns lights and switches on/off, runs scenes and scripts, and plays/pauses media. **Hold OK** (or press green) for all the controls.
 - Light panel: brightness, warmth, colours and effects. Climate: target temperature (sent once you stop pressing, so radiator valves aren't flooded), modes and presets. Media: artwork, play/pause, volume, sources and sound modes. Covers, locks (unlock asks twice), alarm keypad, vacuums, fans, number and select helpers.
@@ -28,6 +29,22 @@ It talks to Home Assistant directly over the local network (WebSocket API), so t
 | --- | --- |
 | ![Room](docs/room.png) | ![Light controls](docs/light.png) |
 | ![Thermostat](docs/climate.png) | ![Media player](docs/media.png) |
+
+## Your own dashboard
+
+The second item in the menu is your Home Assistant dashboard: the one the companion app opens, unless you pick another in Settings. The app reads its layout from Home Assistant and redraws it for the TV:
+
+- each view is a tab along the top, and each heading or titled card becomes a section;
+- every card's devices appear in the same order, with the names, icons and tap actions you gave them (a button that runs a script or sets a temperature does the same on the TV);
+- badges and Mushroom chips become a row of pills, markdown cards show as text with templates filled in, and area cards open that room;
+- cards that only show up in certain conditions (visibility, conditional cards) appear and disappear as they do on your phone;
+- when you save a change to the dashboard in Home Assistant, the TV updates straight away.
+
+It copies the layout and controls, not the styling: card-mod, button-card looks and backgrounds aren't reproduced. Cards the TV can't show (maps, calendars, web pages, energy graphs) are left out. Button-card names written as JavaScript (`[[[ ... ]]]`) fall back to the device's own name.
+
+To open the app straight onto it: **Settings → Open on → My dashboard**.
+
+![Your dashboard on the TV](docs/dashboard.png)
 
 ## Install
 
@@ -46,9 +63,9 @@ New versions show up there with an **Update** button.
 Needs a rooted TV with SSH. The .ipk is in [`webosbrew/`](webosbrew).
 
 ```sh
-scp com.sam.hawebos_1.0.0_all.ipk root@TV-IP:/tmp/
+scp com.sam.hawebos_1.1.0_all.ipk root@TV-IP:/tmp/
 ssh root@TV-IP
-luna-send -i luna://com.webos.appInstallService/dev/install '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.sam.hawebos_1.0.0_all.ipk","subscribe":true}'
+luna-send -i luna://com.webos.appInstallService/dev/install '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.sam.hawebos_1.1.0_all.ipk","subscribe":true}'
 ```
 
 Press Ctrl+C once it says `installed`. The app appears as **HA Home**.
@@ -120,7 +137,7 @@ data:
       entity: camera.front_door
 ```
 
-`entity` opens any device's controls (cameras open full screen). `page` can be `rooms`, `room:<area_id>`, `category:lights` (or `climate`, `media`, `cameras`, `switches`, `security`, `scenes`, `sensors`), `everything`, `search` or `settings`.
+`entity` opens any device's controls (cameras open full screen). `page` can be `dashboard`, `dashboard:<view path>` (e.g. `dashboard:heating`), `rooms`, `room:<area_id>`, `category:lights` (or `climate`, `media`, `cameras`, `switches`, `security`, `scenes`, `sensors`), `everything`, `search` or `settings`.
 
 ## If something's wrong
 
@@ -128,6 +145,8 @@ data:
 - **"No longer accepts this TV's token".** The token was deleted in Home Assistant (profile → Security). Connect again.
 - **Phone page won't open.** The phone must be on the same network as the TV, and the app must be open on the setup screen. The page uses port 8911 and a one-time code in the QR link.
 - **A device is missing.** Hidden entities and config/diagnostic ones are left out; turn on *Show hidden & diagnostic entities* in Settings.
+- **The wrong dashboard shows.** The app uses the default dashboard Home Assistant reports for your user. Pick the right one in **Settings → My dashboard**.
+- **Something on your dashboard is missing on the TV.** It's probably a card type the TV can't draw (map, calendar, web page) or a custom card with no device in it.
 
 ## Build and test
 
@@ -155,6 +174,7 @@ app/        the TV app (plain ES5 JavaScript, no build step, so older webOS vers
   js/components.js  tiles, room cards, buttons, sliders, charts, toasts
   js/detail.js      the controls panel for each kind of device, and the camera viewer
   js/views.js       the pages
+  js/dashboard.js   reads your Home Assistant dashboard and turns its views and cards into TV pages
   js/setup.js       first-run setup (phone QR, remote, sign-in -> long-lived token)
   js/app.js         sidebar, header, page history, keys, screen saver, start-up
 service/    webOS JS service, only used during setup

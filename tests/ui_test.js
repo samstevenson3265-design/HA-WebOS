@@ -283,6 +283,8 @@ async function run() {
 
   // lights page
   await key(page, KEY.LEFT);
+  await key(page, KEY.DOWN);
+  assert.equal(await focused(page), 'nav:dashboard', 'your dashboard sits under Home');
   await key(page, KEY.DOWN, 2);
   assert.equal(await focused(page), 'nav:category:lights');
   await key(page, KEY.OK);
@@ -487,6 +489,105 @@ async function run() {
   await key(page, KEY.BACK);
   assert.equal(await page.evaluate(() => window.__exits), 1, 'BACK on Home leaves the app');
   log('BACK on Home leaves the app (platformBack)');
+  await page.context().close();
+
+  // ------------------------------------------------------------ my dashboard
+  page = await newPage({ settings: { haUrl: HA, token: mockHa.LLAT, startPage: 'dashboard' } });
+  await waitFor(page, () => document.getElementById('page-title').textContent === 'Our Home' && !!document.querySelector('.view-tabs'));
+  assert.equal(await text(page, '#page-sub'), 'Home');
+  assert.equal(await focused(page), 'dash:tab:0', 'opens with focus on the view tabs');
+  const tabs = await page.evaluate(() => Array.prototype.map.call(document.querySelectorAll('.view-tabs .btn span'), e => e.textContent));
+  assert.deepEqual(tabs, ['Home', 'Heating'], 'subviews are not tabs');
+  const sectionsOf = () => page.evaluate(() => Array.prototype.map.call(document.querySelectorAll('#content .section'), s => {
+    const h = s.querySelector('h2');
+    return (h ? h.textContent : '') + ': ' + Array.prototype.map.call(s.querySelectorAll('.t-name, .r-name, .text-body'), e => e.textContent).join(' | ');
+  }));
+  let secs = await sectionsOf();
+  assert.deepEqual(secs.map(x => x.split(':')[0]), ['Living room', 'Heating', 'Kitchen', 'Kitchen bits', '']);
+  assert(/Big lamp/.test(secs[0]) && /Warm up/.test(secs[1]) && /Away mode/.test(secs[1]), 'card names kept, JS-template name falls back');
+  assert(/Kitchen is 21\.43°/.test(secs[2]), 'Jinja template rendered by Home Assistant');
+  assert(/Coffee \| Good night/.test(secs[3]), 'entities card rows incl. a button row');
+  assert(/Now: \d+ W/.test(secs[4]) && /Bedroom/.test(secs[4]), 'markdown + area card; map skipped');
+  const chips = await page.evaluate(() => Array.prototype.map.call(document.querySelectorAll('#content > .chips .c-text'), e => e.textContent));
+  assert.deepEqual(chips.slice(0, 2), ['Alex · Home', 'Sam · Away']);
+  await shot(page, 'dashboard');
+  log('my dashboard: "Our Home" picked from Home Assistant, sections, names, badges and templates as configured');
+
+  // card actions
+  await page.evaluate(() => HA.nav.focus(Array.prototype.filter.call(document.querySelectorAll('.tile'), t => /Warm up/.test(t.textContent))[0]));
+  await key(page, KEY.OK);
+  await wait(200);
+  assert.deepEqual([lastCall().domain, lastCall().service, lastCall().ids[0]], ['script', 'turn_on', 'script.warm_up_house']);
+  await page.evaluate(() => HA.nav.focus(Array.prototype.filter.call(document.querySelectorAll('.tile'), t => /Good night/.test(t.textContent))[0]));
+  await key(page, KEY.OK);
+  await wait(200);
+  assert.deepEqual([lastCall().domain, lastCall().service], ['scene', 'turn_on']);
+  log('dashboard buttons run their own actions (script, scene)');
+
+  // visibility condition
+  assert(!secs.some(x => /away/.test(x)), 'away section hidden while away mode is off');
+  await page.evaluate(() => HA.nav.focus(Array.prototype.filter.call(document.querySelectorAll('.tile'), t => /Away mode/.test(t.textContent))[0]));
+  await key(page, KEY.OK);
+  await waitFor(page, () => /While you're away/.test(document.getElementById('content').textContent));
+  assert(/^dash:/.test(await focused(page)), 'focus kept after the redraw');
+  log('turning away mode on reveals the "While you\'re away" section (visibility conditions)');
+
+  // live template
+  const md1 = await text(page, '.text-body');
+  await waitFor(page, m => document.querySelector('.text-body').textContent !== m, md1, 5000);
+  log('markdown templates update live: "' + md1.replace(/\n/g, ' ') + '" -> "' + (await text(page, '.text-body')).replace(/\n/g, ' ') + '"');
+
+  // navigate action -> Heating view
+  await page.evaluate(() => HA.nav.focus(Array.prototype.filter.call(document.querySelectorAll('.tile'), t => /Heating controls/.test(t.textContent))[0]));
+  await key(page, KEY.OK);
+  await waitFor(page, () => document.getElementById('page-sub').textContent === 'Heating');
+  assert(await page.evaluate(() => document.querySelector('[data-navkey="dash:tab:1"]').classList.contains('active')));
+  secs = await sectionsOf();
+  assert(/Living Room Radiator \| 19 \| 21/.test(secs[0]), 'stack: thermostat + preset buttons: ' + secs[0]);
+  assert(secs.some(x => /^Temperatures: /.test(x)), 'glance card');
+  assert(!secs.some(x => /^Home mode/.test(x)), 'conditional card hidden (away mode on)');
+  log('navigate button opens the Heating view');
+
+  // button-card template + card's own data
+  await page.evaluate(() => HA.nav.focus(Array.prototype.filter.call(document.querySelectorAll('.tile'), t => t.querySelector('.t-name').textContent === '19')[0]));
+  await key(page, KEY.OK);
+  await wait(200);
+  assert.deepEqual([lastCall().service, lastCall().data.temperature, lastCall().ids[0]], ['set_temperature', 19, 'climate.living_room_radiator']);
+  await page.evaluate(() => HA.nav.focus(Array.prototype.filter.call(document.querySelectorAll('.chip'), t => /Boost/.test(t.textContent))[0]));
+  await key(page, KEY.OK);
+  await wait(200);
+  assert.deepEqual([lastCall().service, lastCall().data.preset_mode], ['set_preset_mode', 'boost']);
+  await shot(page, 'dashboard-heating');
+  log('button-card template preset "19" -> set_temperature 19 on the radiator; Mushroom chip -> boost');
+
+  // BACK returns to the Home view
+  await key(page, KEY.BACK);
+  await waitFor(page, () => document.getElementById('page-sub').textContent === 'Home');
+  log('BACK returns to the Home view');
+
+  // edits in Home Assistant appear straight away
+  mock.dashboard.views[0].sections[0].cards[0].heading = 'Lounge';
+  mock.fireEvent('lovelace_updated', { url_path: 'dashboard-home', mode: 'storage' });
+  await waitFor(page, () => document.querySelector('#content .section h2').textContent === 'Lounge');
+  log('a dashboard edited in Home Assistant updates on the TV');
+
+  // area card -> room page
+  await page.evaluate(() => HA.nav.focusKey(document.querySelector('.room').getAttribute('data-navkey')));
+  await key(page, KEY.OK);
+  await waitFor(page, () => document.getElementById('page-title').textContent === 'Bedroom');
+  await key(page, KEY.BACK);
+
+  // choose another dashboard in Settings
+  await key(page, KEY.BLUE);
+  await waitFor(page, () => document.getElementById('page-title').textContent === 'Settings');
+  assert.equal(await text(page, '[data-navkey="set:dash"] .row-value'), 'Same as Home Assistant (Our Home)');
+  await page.evaluate(() => HA.nav.focusKey('set:dash'));
+  await key(page, KEY.OK);
+  await waitFor(page, () => document.querySelector('[data-navkey="set:dash"] .row-value').textContent === 'Overview');
+  await waitFor(page, () => /Overview/.test(document.getElementById('nav-items').textContent));
+  await page.evaluate(() => HA.app.go('dashboard', {}, { focusContent: true }));
+  await waitFor(page, () => document.getElementById('page-title').textContent === 'Overview' && /by room/.test(document.getElementById('page-sub').textContent));
+  log('Settings can switch to another dashboard; an automatic one is shown by room');
   await page.context().close();
 
   // token revoked

@@ -15,17 +15,17 @@
       "pool": "main",
       "manifest": {
         "id": "com.sam.hawebos",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "type": "web",
         "title": "HA Home",
         "appDescription": "Home Assistant on your TV: rooms, lights, heating, media, cameras and sensors, made for the remote.",
         "iconUri": "https://raw.githubusercontent.com/samstevenson3265-design/HA-WebOS/main/webosbrew/icon160.png",
         "sourceUrl": "https://github.com/samstevenson3265-design/HA-WebOS",
         "rootRequired": false,
-        "ipkUrl": "https://raw.githubusercontent.com/samstevenson3265-design/HA-WebOS/main/webosbrew/com.sam.hawebos_1.0.0_all.ipk",
-        "ipkSize": 85990,
+        "ipkUrl": "https://raw.githubusercontent.com/samstevenson3265-design/HA-WebOS/main/webosbrew/com.sam.hawebos_1.1.0_all.ipk",
+        "ipkSize": 96940,
         "ipkHash": {
-          "sha256": "f73454a9873a955addb1c7e803727999a5248284af0dc93c9fa021ba3652ef4e"
+          "sha256": "60b2958dbd06fdf5e77ec70e2a634ace969d3d6010b844a2b49719629a2d5e29"
         }
       }
     }

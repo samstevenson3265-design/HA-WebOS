@@ -70,6 +70,11 @@ async function main(mock) {
   await page.evaluate(() => HA.app.go('rooms', {}, { focusContent: true }));
   await snap(page, 'rooms');
 
+  await page.evaluate(() => HA.app.go('dashboard', {}, { focusContent: true }));
+  await page.waitForFunction(() => document.getElementById('page-title').textContent === 'Our Home' && document.querySelector('.view-tabs'));
+  await page.waitForFunction(() => document.querySelector('.tile.has-media .t-media.loaded'));
+  await snap(page, 'dashboard');
+
   await browser.close();
 }
 

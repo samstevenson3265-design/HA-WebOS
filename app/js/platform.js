@@ -18,7 +18,8 @@
     token: '',
     showHidden: false,      // hidden + config/diagnostic entities
     clock24: true,
-    startPage: 'home',      // home | rooms | last
+    startPage: 'home',      // home | dashboard | rooms | last
+    dashboard: '',          // '' = Home Assistant's default dashboard, 'lovelace' = Overview, or a url_path
     lastPage: null,
     cameraMode: 'stream',   // stream | snapshot
     weatherEntity: '',      // '' = first weather entity found

@@ -275,6 +275,40 @@ body.offline .tile, body.offline .room { opacity: .55; }
   z-index: 2;
 }
 
+/* ------------------------------------------------------------ my dashboard */
+
+.view-tabs { margin: 0 -7px 26px; }
+.view-tabs .btn { height: 62px; font-size: 23px; }
+.dash-block > * + * { margin-top: 24px; }
+
+.chips { display: flex; flex-wrap: wrap; margin: 0 -8px 22px; }
+.chip {
+  display: inline-flex; align-items: center;
+  height: 58px; padding: 0 24px 0 16px; margin: 8px;
+  border-radius: 29px; background: var(--card);
+  font-size: 22px; white-space: nowrap; max-width: 560px;
+  transition: transform .1s, background .12s, box-shadow .12s;
+}
+.chip .c-icon { font-size: 28px; color: var(--muted); display: flex; margin-right: 10px; }
+.chip .c-text { overflow: hidden; text-overflow: ellipsis; }
+.chip.on .c-icon { color: var(--accent); }
+.chip.focused { background: var(--focus); color: #0a0e15; transform: scale(1.06); box-shadow: 0 10px 24px rgba(0, 0, 0, .45); }
+.chip.focused .c-icon { color: #0a0e15; }
+
+.action-tile .t-icon { background: rgba(70, 180, 255, .16); color: var(--brand); }
+
+.text-card {
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 24px 30px;
+  max-width: 1200px;
+  transition: box-shadow .12s;
+}
+.text-card h3 { margin: 0 0 8px; font-size: 26px; }
+.text-card .text-body { white-space: pre-line; color: #c9d2e3; font-size: 24px; line-height: 1.45; }
+.text-card.focused { box-shadow: 0 0 0 4px var(--focus); }
+.text-run + .text-run { margin-top: 18px; }
+
 /* ------------------------------------------------------------ rooms */
 
 .room {

@@ -80,7 +80,12 @@
     var key = nav.currentKey();
     var hadFocus = nav.current && box.contains(nav.current);
     U.clear(box);
-    PAGES.forEach(function (p) { box.appendChild(navItem(p.label, p.icon, p.name)); });
+    PAGES.forEach(function (p) {
+      box.appendChild(navItem(p.label, p.icon, p.name));
+      if (p.name === 'home' && HA.dashboard.ready) {
+        box.appendChild(navItem(HA.dashboard.title(), HA.dashboard.icon(), 'dashboard'));
+      }
+    });
     var visible = M.visibleIds();
     M.CATEGORIES.forEach(function (c) {
       var has = visible.some(function (id) { return M.categoryOf(id) === c.id; });
@@ -99,7 +104,8 @@
     var cur = app.page;
     for (var i = 0; i < items.length; i++) {
       var it = items[i]._page;
-      var active = !!cur && it.name === cur.name && (it.name !== 'category' || it.params.cat === cur.params.cat);
+      var active = !!cur && it.name === cur.name && (it.name !== 'category' || it.params.cat === cur.params.cat) &&
+        (it.name !== 'dashboard' || !cur.params.url || cur.params.url === HA.dashboard.chosen);
       if (cur && cur.name === 'room' && it.name === 'rooms') active = true;
       U.toggleClass(items[i], 'active', active);
       U.toggleClass(items[i], 'nav-default', active);
@@ -215,8 +221,8 @@
     }
     var view = render(name, params);
     var content = $('content');
-    if (opts.back && opts.focusKey && nav.focusKey(opts.focusKey, content)) {
-      // restored
+    if (opts.focusKey && nav.focusKey(opts.focusKey, content)) {
+      // restored / kept on the same control
     } else if (opts.focusContent || !nav.current || !U.inDocument(nav.current)) {
       if (view.autoFocus) nav.focus(view.autoFocus);
       else if (!nav.focusFirst(content)) nav.focusFirst($('nav-items'));
@@ -246,9 +252,11 @@
     if (!app.page) return;
     var key = nav.currentKey();
     var inContent = nav.current && $('content').contains(nav.current);
+    var wasLoading = !!(app.page.view && app.page.view.loading);
     var scroll = $('content').scrollTop;
     render(app.page.name, app.page.params);
     $('content').scrollTop = scroll;
+    if (wasLoading && !nav.scopes.length) inContent = true; // the page has just arrived: go into it
     if (inContent && !(key && nav.focusKey(key, $('content')))) nav.focusFirst($('content'));
     nav.ensure($('content'));
   };
@@ -399,12 +407,17 @@
   hass.on('ready', function () {
     HA.loading.hide();
     snapshotIds();
+    HA.dashboard.load().then(function () {
+      app.rebuildNav();
+      if (app.page && app.page.name === 'dashboard') app.refresh();
+    }, function () {});
     if (!app.started) {
       app.started = true;
       app.rebuildNav();
       var start = settings.get('startPage');
       var last = settings.get('lastPage');
-      if (start === 'rooms') app.go('rooms', {}, { focusContent: true });
+      if (start === 'dashboard') app.go('dashboard', {}, { focusContent: true });
+      else if (start === 'rooms') app.go('rooms', {}, { focusContent: true });
       else if (start === 'last' && last && last.name) app.go(last.name, last.params || {}, { focusContent: true });
       else app.go('home', {}, { focusContent: true });
       if (app.pendingLaunch) {
@@ -440,6 +453,12 @@
   });
 
   hass.on('error', function (message) { C.toast(message, 'error'); });
+
+  // A dashboard was edited in Home Assistant.
+  HA.dashboard.on('changed', function (urlPath) {
+    app.rebuildNav();
+    if (app.page && app.page.name === 'dashboard' && (app.page.params.url || HA.dashboard.chosen) === urlPath) app.refresh();
+  });
 
   // ================================================================ loading
 
@@ -506,7 +525,8 @@
   function openFromParams(p) {
     if (p.page) {
       var parts = String(p.page).split(':');
-      if (parts[0] === 'room') app.go('room', { area: parts[1] || '' }, { focusContent: true });
+      if (parts[0] === 'dashboard' && parts[1]) HA.dashboard.navigate('/' + (HA.dashboard.chosen || 'lovelace') + '/' + parts[1]);
+      else if (parts[0] === 'room') app.go('room', { area: parts[1] || '' }, { focusContent: true });
       else if (parts[0] === 'category') app.go('category', { cat: parts[1] }, { focusContent: true });
       else if (views[parts[0]] && parts[0] !== 'category') app.go(parts[0], {}, { focusContent: true });
     }

@@ -102,6 +102,82 @@ function makeData() {
   return { areas, floors, devices, S };
 }
 
+// A family dashboard in the shapes people really use: sections view with
+// headings and badges, button-card templates, Mushroom, stacks, conditions.
+function makeDashboard() {
+  return {
+    title: 'Our Home',
+    button_card_templates: {
+      preset: {
+        show_state: false,
+        icon: 'mdi:thermometer',
+        tap_action: { action: 'perform-action', perform_action: 'climate.set_temperature', target: { entity_id: 'climate.living_room_radiator' } },
+        styles: { card: [{ 'border-radius': '20px' }] }
+      }
+    },
+    views: [
+      {
+        title: 'Home', path: 'home', icon: 'mdi:home', type: 'sections', max_columns: 4,
+        badges: [{ type: 'entity', entity: 'person.alex' }, { type: 'entity', entity: 'person.sam' }, 'sensor.house_power', { type: 'entity', entity: 'weather.forecast_home' }],
+        sections: [
+          { type: 'grid', cards: [
+            { type: 'heading', heading: 'Living room' },
+            { type: 'tile', entity: 'light.living_room_ceiling' },
+            { type: 'tile', entity: 'light.living_room_lamp', name: 'Big lamp' },
+            { type: 'tile', entity: 'media_player.living_room_tv' },
+            { type: 'tile', entity: 'cover.living_room_blinds' }
+          ] },
+          { type: 'grid', cards: [
+            { type: 'heading', heading: 'Heating' },
+            { type: 'thermostat', entity: 'climate.thermostat' },
+            { type: 'custom:button-card', entity: 'input_boolean.heating_schedule', name: 'Schedule', icon: 'mdi:calendar-clock', tap_action: { action: 'toggle' } },
+            { type: 'custom:button-card', name: 'Warm up', icon: 'mdi:fire', tap_action: { action: 'perform-action', perform_action: 'script.turn_on', target: { entity_id: 'script.warm_up_house' } } },
+            { type: 'custom:button-card', name: '[[[ return "JS name" ]]]', entity: 'input_boolean.away_mode', card_mod: { style: 'ha-card { color: red }' } }
+          ] },
+          { type: 'grid', cards: [
+            { type: 'heading', heading: 'Kitchen' },
+            { type: 'custom:mushroom-template-card', primary: 'Kitchen is {{ states("sensor.kitchen_temperature") }}°', secondary: 'Coffee: {{ states("switch.coffee_machine") }}', icon: 'mdi:thermometer', entity: 'sensor.kitchen_temperature' },
+            { type: 'entities', title: 'Kitchen bits', entities: ['light.kitchen_spots', { entity: 'switch.coffee_machine', name: 'Coffee' }, { type: 'divider' },
+              { type: 'button', name: 'Good night', icon: 'mdi:weather-night', tap_action: { action: 'perform-action', perform_action: 'scene.turn_on', target: { entity_id: 'scene.good_night' } } }] }
+          ] },
+          { type: 'grid', visibility: [{ condition: 'state', entity: 'input_boolean.away_mode', state: 'on' }], cards: [
+            { type: 'heading', heading: 'While you\'re away' },
+            { type: 'tile', entity: 'lock.front_door' }
+          ] },
+          { type: 'grid', cards: [
+            { type: 'markdown', content: '## Power\n**Now:** {{ states("sensor.house_power") }} W' },
+            { type: 'area', area: 'bedroom' },
+            { type: 'picture-entity', entity: 'camera.front_door' },
+            { type: 'map', entities: ['person.alex'] },
+            { type: 'custom:button-card', name: 'Heating controls', icon: 'mdi:radiator', tap_action: { action: 'navigate', navigation_path: '/dashboard-home/heating' } }
+          ] }
+        ]
+      },
+      {
+        title: 'Heating', path: 'heating', icon: 'mdi:radiator',
+        cards: [
+          { type: 'vertical-stack', cards: [
+            { type: 'thermostat', entity: 'climate.living_room_radiator' },
+            { type: 'horizontal-stack', cards: [
+              { type: 'custom:button-card', template: 'preset', name: '19', tap_action: { data: { temperature: 19 } } },
+              { type: 'custom:button-card', template: 'preset', name: '21', tap_action: { data: { temperature: 21 } } }
+            ] }
+          ] },
+          { type: 'glance', title: 'Temperatures', entities: ['sensor.living_room_temperature', 'sensor.kitchen_temperature', 'sensor.bedroom_temperature'] },
+          { type: 'conditional', conditions: [{ condition: 'state', entity: 'input_boolean.away_mode', state_not: 'on' }],
+            card: { type: 'entities', title: 'Home mode', entities: ['input_boolean.away_mode'] } },
+          { type: 'custom:mushroom-chips-card', chips: [{ type: 'entity', entity: 'sensor.solar_power' }, { type: 'template', icon: 'mdi:fire', content: 'Boost', tap_action: { action: 'perform-action', perform_action: 'climate.set_preset_mode', target: { entity_id: 'climate.thermostat' }, data: { preset_mode: 'boost' } } }] }
+        ]
+      },
+      { title: 'Hidden', path: 'sub', subview: true, cards: [{ type: 'tile', entity: 'vacuum.robot' }] }
+    ]
+  };
+}
+
+function renderTemplate(tpl, S) {
+  return String(tpl).replace(/\{\{\s*states\(["']([\w.]+)["']\)\s*\}\}/g, (m, id) => (S[id] ? S[id].s : 'unknown'));
+}
+
 function start(port, cb) {
   const data = makeData();
   const S = data.S;
@@ -110,7 +186,8 @@ function start(port, cb) {
   const refreshTokens = [];    // {id, type, client_name}
   const flows = {};
   const clients = new Set();
-  const state = { data, log, tokens, refreshTokens, clients, failNext: null, lastPayloads: [] };
+  const dashboard = makeDashboard();
+  const state = { data, log, tokens, refreshTokens, clients, failNext: null, lastPayloads: [], dashboard };
 
   function compressed(id) {
     const e = S[id];
@@ -130,6 +207,27 @@ function start(port, cb) {
     });
   }
 
+  function fireEvent(eventType, eventData) {
+    clients.forEach(c => {
+      (c.eventSubs[eventType] || []).forEach(subId => {
+        c.send({ id: subId, type: 'event', event: { event_type: eventType, data: eventData || {} } });
+      });
+    });
+  }
+  state.fireEvent = fireEvent;
+
+  function pushTemplates() {
+    clients.forEach(c => {
+      Object.keys(c.templates).forEach(subId => {
+        const r = renderTemplate(c.templates[subId], S);
+        if (r !== c.templateLast[subId]) {
+          c.templateLast[subId] = r;
+          c.send({ id: Number(subId), type: 'event', event: { result: r, listeners: { all: false, entities: [], domains: [], time: false } } });
+        }
+      });
+    });
+  }
+
   function setState(id, s, attrs) {
     const e = S[id];
     if (!e) return;
@@ -141,6 +239,7 @@ function start(port, cb) {
     }
     e.lc = e.lu = now();
     broadcastChange(id, changed);
+    pushTemplates();
   }
   state.setState = setState;
 
@@ -337,7 +436,7 @@ function start(port, cb) {
 
   const wss = new WebSocket.Server({ server, path: '/api/websocket' });
   wss.on('connection', ws => {
-    const client = { ws, entSub: null, rt: null, coalesce: false, authed: false };
+    const client = { ws, entSub: null, rt: null, coalesce: false, authed: false, eventSubs: {}, templates: {}, templateLast: {} };
     client.send = msg => { if (ws.readyState === 1) ws.send(JSON.stringify(client.coalesce ? [msg] : msg)); };
     ws.send(JSON.stringify({ type: 'auth_required', ha_version: '2026.11.3' }));
     ws.on('message', raw => {
@@ -374,8 +473,28 @@ function start(port, cb) {
         case 'config/floor_registry/list': return ok(data.floors);
         case 'config/device_registry/list': return ok(data.devices);
         case 'config/entity_registry/list_for_display': return ok(registryForDisplay());
-        case 'subscribe_events': return ok(null);
-        case 'unsubscribe_events': return ok(null);
+        case 'subscribe_events':
+          (client.eventSubs[msg.event_type] = client.eventSubs[msg.event_type] || []).push(msg.id);
+          return ok(null);
+        case 'unsubscribe_events':
+          Object.keys(client.eventSubs).forEach(k => { client.eventSubs[k] = client.eventSubs[k].filter(x => x !== msg.subscription); });
+          delete client.templates[msg.subscription];
+          return ok(null);
+        case 'lovelace/dashboards/list':
+          return ok([{ id: 'our_home', url_path: 'dashboard-home', title: 'Our Home', icon: 'mdi:home-heart', mode: 'storage', require_admin: false, show_in_sidebar: true }]);
+        case 'lovelace/config':
+          if (msg.url_path === 'dashboard-home') return ok(dashboard);
+          return fail('config_not_found', 'No config found.');
+        case 'frontend/get_user_data':
+          return ok({ value: msg.key === 'core' ? { default_panel: 'dashboard-home' } : null });
+        case 'render_template': {
+          ok(null);
+          client.templates[msg.id] = msg.template;
+          const r = renderTemplate(msg.template, S);
+          client.templateLast[msg.id] = r;
+          client.send({ id: msg.id, type: 'event', event: { result: r, listeners: { all: false, entities: [], domains: [], time: false } } });
+          return;
+        }
         case 'subscribe_entities': {
           client.entSub = msg.id;
           ok(null);

@@ -17,7 +17,7 @@
   var settings = HA.settings;
   var el = U.el;
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
 
   // ================================================================ Page
 
@@ -25,6 +25,8 @@
     this.tiles = {};
     this.cards = {};
     this.timers = [];
+    this.cleanups = [];
+    this.destroyed = false;
     this.title = '';
     this.subtitle = '';
     this.onUpdate = null;
@@ -98,6 +100,9 @@
     this.timers = [];
     if (this.onUpdate && this.onUpdate.cancel) this.onUpdate.cancel();
     this.onUpdate = null;
+    this.destroyed = true;
+    this.cleanups.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } });
+    this.cleanups = [];
   };
 
   function lightsAction(ids, on) {
@@ -309,6 +314,88 @@
     return p;
   };
 
+  // ---------------------------------------------------------------- my dashboard
+
+  function viewLabel(v, i) {
+    if (v.title) return String(v.title);
+    if (v.path) return U.humanise(String(v.path).replace(/-/g, ' '));
+    return 'View ' + (i + 1);
+  }
+
+  views.dashboard = function (content, params) {
+    var p = new Page();
+    var D = HA.dashboard;
+    var refreshLater = function () { if (HA.app.page && HA.app.page.view === p) HA.app.refresh(); };
+
+    if (!params.url && !D.ready) {
+      p.title = 'My dashboard';
+      p.loading = true;
+      content.appendChild(C.empty('rooms', 'Loading your dashboard…', ''));
+      var off = D.on('loaded', function () { off(); refreshLater(); });
+      p.cleanups.push(off);
+      return p;
+    }
+    var urlPath = params.url || D.chosen || 'lovelace';
+    var cfg = D.configs[urlPath];
+    p.title = D.title(urlPath);
+    if (!cfg) {
+      p.loading = true;
+      content.appendChild(C.empty('rooms', 'Loading your dashboard…', ''));
+      D.fetch(urlPath).then(refreshLater);
+      return p;
+    }
+
+    var parsed;
+    var view = null;
+    if (cfg.error || cfg.strategy || !cfg.views) {
+      parsed = D.autoView();
+      p.subtitle = cfg.error && cfg.error !== 'config_not_found'
+        ? 'Couldn\'t read this dashboard (' + (cfg.message || cfg.error) + '), so here it is by room'
+        : 'Home Assistant makes this one automatically, so here it is by room';
+    } else {
+      var shown = D.views(urlPath);
+      var idx = U.isNum(params.view) && cfg.views[params.view] ? params.view : (shown[0] ? shown[0].index : 0);
+      view = cfg.views[idx] || {};
+      p.subtitle = viewLabel(view, idx);
+      if (shown.length > 1) {
+        var tabs = C.options({
+          key: 'dash:tab', cls: 'view-tabs',
+          options: shown.map(function (x) {
+            return { value: x.index, label: viewLabel(x.view, x.index), icon: I.fromMdi(x.view.icon) || null };
+          }),
+          value: idx,
+          onSelect: function (v) {
+            if (v === idx) return;
+            HA.app.go('dashboard', { url: urlPath, view: v }, { replace: true, focusKey: 'dash:tab:' + v });
+          }
+        });
+        content.appendChild(tabs);
+      }
+      parsed = D.parseView(view, cfg);
+    }
+
+    D.render(p, content, parsed);
+    if (!parsed.blocks.length && !parsed.chips.length) {
+      content.appendChild(C.empty('rooms', 'Nothing to show here', 'This view only has cards the TV can\'t show (maps, calendars, web pages).'));
+    }
+
+    // Conditional cards: redraw when what they show would change.
+    var watch = parsed.watch;
+    if (view && Object.keys(watch).length) {
+      var sig = D.signature(parsed);
+      var check = U.debounce(function () {
+        if (p.destroyed) return;
+        if (D.signature(D.parseView(view, cfg)) !== sig) refreshLater();
+      }, 300);
+      p.cleanups.push(check.cancel);
+      p.onUpdate = function (changed) {
+        for (var id in changed) if (watch[id]) { check(); return; }
+      };
+    }
+    p.watchCameras();
+    return p;
+  };
+
   // ---------------------------------------------------------------- search
 
   views.search = function (content, params) {
@@ -394,11 +481,33 @@
     });
     list.appendChild(hidden);
 
-    var starts = { home: 'Home', rooms: 'Rooms', last: 'Last page used' };
+    var D = HA.dashboard;
+    var dashLabel = function () {
+      var v = settings.get('dashboard');
+      var match = D.choices().filter(function (c) { return c.value === v; })[0];
+      var label = match ? match.label : 'Same as Home Assistant';
+      return v ? label : label + ' (' + D.title() + ')';
+    };
+    var dash = C.row({
+      icon: 'rooms', label: 'My dashboard', key: 'set:dash', value: dashLabel(),
+      ok: function () {
+        var choices = D.choices().map(function (c) { return c.value; });
+        var next = choices[(choices.indexOf(settings.get('dashboard')) + 1) % choices.length];
+        settings.set('dashboard', next);
+        dash.setValue('Loading…');
+        D.load().then(function () {
+          dash.setValue(dashLabel());
+          HA.app.rebuildNav();
+        });
+      }
+    });
+    list.appendChild(dash);
+
+    var starts = { home: 'Home', dashboard: 'My dashboard', rooms: 'Rooms', last: 'Last page used' };
     var start = C.row({
       icon: 'home', label: 'Open on', key: 'set:start', value: starts[settings.get('startPage')] || 'Home',
       ok: function () {
-        var order = ['home', 'rooms', 'last'];
+        var order = ['home', 'dashboard', 'rooms', 'last'];
         var next = order[(order.indexOf(settings.get('startPage')) + 1) % order.length];
         settings.set('startPage', next);
         start.setValue(starts[next]);

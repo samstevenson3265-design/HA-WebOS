@@ -83,13 +83,18 @@
   /*
    * opts.stripArea  drop the room name from the front of the entity name
    * opts.wide       camera-style 16:9 tile
+   * opts.name       name to show instead of the entity's (from a dashboard card)
+   * opts.icon       "mdi:..." icon to show instead
+   * opts.key        navigation key (default "tile:<entity_id>")
+   * opts.onOk / opts.onHold   replace the default OK / hold-OK actions
    */
   function Tile(id, opts) {
+    var self = this;
     this.id = id;
     this.opts = opts || {};
     this.iconName = null;
     this.imageUrl = null;
-    var root = el('div', { cls: 'tile focusable' + (this.opts.wide ? ' wide' : ''), data: { id: id, navkey: 'tile:' + id } });
+    var root = el('div', { cls: 'tile focusable' + (this.opts.wide ? ' wide' : ''), data: { id: id, navkey: this.opts.key || 'tile:' + id } });
     root.innerHTML =
       '<div class="t-media"></div>' +
       '<div class="t-top"><div class="t-icon"></div><div class="t-value"></div></div>' +
@@ -104,12 +109,18 @@
     this.state = root.querySelector('.t-state');
     this.bar = root.querySelector('.t-bar i');
     root._nav = {
-      ok: function () { HA.actions.primary(id); },
-      longPress: function () { HA.actions.details(id); }
+      ok: function () { if (self.opts.onOk) self.opts.onOk(); else HA.actions.primary(id); },
+      longPress: function () { if (self.opts.onHold) self.opts.onHold(); else HA.actions.details(id); }
     };
     root._tile = this;
     this.update();
   }
+
+  /* Change the name (e.g. once a dashboard template has been worked out). */
+  Tile.prototype.setName = function (name) {
+    this.opts.name = name;
+    this.update();
+  };
 
   Tile.prototype.update = function () {
     var id = this.id;
@@ -118,12 +129,12 @@
     var colour = M.activeColour(id);
     var domain = M.domain(id);
 
-    U.setText(this.name, M.name(id, this.opts.stripArea));
+    U.setText(this.name, this.opts.name || M.name(id, this.opts.stripArea));
     U.setText(this.value, d.value);
     U.setText(this.state, d.text);
     U.toggleClass(this.value, 'long', d.value.length > 7);
 
-    var icon = M.icon(id);
+    var icon = (this.opts.icon && I.fromMdi(this.opts.icon)) || M.icon(id);
     if (icon !== this.iconName) {
       this.icon.innerHTML = I.svg(icon);
       this.iconName = icon;
@@ -167,6 +178,122 @@
   };
 
   C.Tile = Tile;
+
+  // ---------------------------------------------------------------- action tile
+
+  /*
+   * A tile for a dashboard button that isn't tied to one device
+   * (runs a script, sets a temperature, opens another view...).
+   * opts: name, text, icon ("mdi:..."), key, onOk, onHold
+   */
+  function ActionTile(opts) {
+    this.opts = opts;
+    var root = el('div', { cls: 'tile action-tile focusable', data: { navkey: opts.key || '' } });
+    root.innerHTML =
+      '<div class="t-top"><div class="t-icon"></div><div class="t-value"></div></div>' +
+      '<div class="t-bottom"><div class="t-name"></div><div class="t-state"></div></div>';
+    this.el = root;
+    this.nameEl = root.querySelector('.t-name');
+    this.stateEl = root.querySelector('.t-state');
+    root.querySelector('.t-icon').innerHTML = I.svg((opts.icon && I.fromMdi(opts.icon)) || 'button');
+    root._nav = {
+      ok: function () { if (opts.onOk) opts.onOk(); },
+      longPress: opts.onHold ? function () { opts.onHold(); } : null
+    };
+    if (!opts.onHold) delete root._nav.longPress;
+    this.setName(opts.name || '');
+    this.setText(opts.text || '');
+  }
+
+  ActionTile.prototype.setName = function (t) { U.setText(this.nameEl, t); };
+  ActionTile.prototype.setText = function (t) { U.setText(this.stateEl, t); };
+  ActionTile.prototype.update = function () {};
+
+  C.ActionTile = ActionTile;
+
+  // ---------------------------------------------------------------- chip
+
+  /*
+   * A small pill (dashboard badges and chips): icon, optional name, state.
+   * id may be null for a chip that only runs an action.
+   * opts: name, icon, key, text (fixed text when there's no entity), onOk, onHold
+   */
+  function Chip(id, opts) {
+    var self = this;
+    this.id = id;
+    this.opts = opts || {};
+    this.iconName = null;
+    var root = el('div', { cls: 'chip focusable', data: { navkey: this.opts.key || 'chip:' + id } });
+    root.innerHTML = '<span class="c-icon"></span><span class="c-text"></span>';
+    this.el = root;
+    this.iconEl = root.querySelector('.c-icon');
+    this.textEl = root.querySelector('.c-text');
+    root._nav = {
+      ok: function () {
+        if (self.opts.onOk) self.opts.onOk();
+        else if (id) HA.actions.primary(id);
+      },
+      longPress: function () {
+        if (self.opts.onHold) self.opts.onHold();
+        else if (id) HA.actions.details(id);
+      }
+    };
+    root._tile = this;
+    this.update();
+  }
+
+  Chip.prototype.setText = function (t) { this.opts.text = t; this.update(); };
+
+  Chip.prototype.update = function () {
+    var id = this.id;
+    var text = this.opts.text || '';
+    var icon = (this.opts.icon && I.fromMdi(this.opts.icon)) || (id ? M.icon(id) : 'dot');
+    var colour = id ? M.activeColour(id) : null;
+    if (id && hass.states[id]) {
+      var d = M.display(id);
+      var st = d.value || d.text;
+      if (M.domain(id) === 'person' || M.domain(id) === 'device_tracker') st = this.opts.name ? st : M.name(id) + ' · ' + st;
+      text = (this.opts.name ? this.opts.name + ' · ' : '') + st;
+    }
+    if (icon !== this.iconName) {
+      this.iconEl.innerHTML = I.svg(icon);
+      this.iconName = icon;
+    }
+    U.setText(this.textEl, text);
+    U.toggleClass(this.el, 'on', !!colour);
+    this.el.style.setProperty('--accent', colour || '');
+  };
+
+  C.Chip = Chip;
+
+  // ---------------------------------------------------------------- text card
+
+  /* A dashboard markdown card, shown as plain text. Focusable so the page can scroll to it. */
+  C.textCard = function (title, key) {
+    var card = el('div', { cls: 'text-card focusable', data: { navkey: key || '' } });
+    if (title) card.appendChild(el('h3', { text: title }));
+    var body = el('div', { cls: 'text-body' });
+    card.appendChild(body);
+    card._nav = {};
+    card.setText = function (t) { U.setText(body, C.plainText(t)); };
+    return card;
+  };
+
+  // Markdown/HTML from a card -> readable plain text.
+  C.plainText = function (md) {
+    return String(md || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<ha-icon[^>]*>(<\/ha-icon>)?/gi, '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/^#{1,6}\s*/gm, '')
+      .replace(/\*\*|__/g, '')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1$2')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^\s*[-*]\s+/gm, '• ')
+      .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  };
 
   // ---------------------------------------------------------------- room card
 

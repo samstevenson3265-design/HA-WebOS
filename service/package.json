@@ -1,6 +1,6 @@
 {
   "name": "com.sam.hawebos.service",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Setup helper for HA Home: phone setup page and Home Assistant sign-in",
   "main": "service.js",
   "author": "Sam",
