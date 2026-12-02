@@ -340,8 +340,10 @@ async function run() {
   assert(await page.evaluate(() => HA.detail.isOpen()), 'green opens details');
   assert.equal(await focused(page), 'd:pp');
   await key(page, KEY.PAUSE);
+  await wait(200);
   assert.equal(lastCall().service, 'media_pause');
   await key(page, KEY.PLAY);
+  await wait(200);
   assert.equal(lastCall().service, 'media_play');
   await key(page, KEY.DOWN);
   assert.equal(await focused(page), 'd:vol');
@@ -381,6 +383,7 @@ async function run() {
   assert.equal(mock.log.length, n, 'first press only asks to confirm');
   assert.equal(await text(page, '[data-navkey="d:unlock"] span'), 'Press again to unlock');
   await key(page, KEY.OK);
+  await wait(200);
   assert.equal(lastCall().service, 'unlock');
   log('Lock: unlock needs a second press');
   await key(page, KEY.BACK);
@@ -390,6 +393,7 @@ async function run() {
   for (const d of ['1', '2', '3', '4']) await page.evaluate(k => document.querySelector('[data-navkey="d:k' + k + '"]')._nav.ok(), d);
   assert.equal(await text(page, '.code-display'), '••••');
   await page.evaluate(() => document.querySelector('[data-navkey="d:alarm_arm_away"]')._nav.ok());
+  await wait(200);
   assert.deepEqual([lastCall().service, lastCall().data.code], ['alarm_arm_away', '1234']);
   log('Alarm: keypad code sent with arm away');
   await key(page, KEY.BACK);
